@@ -1,0 +1,72 @@
+# Anti-DDoS Protection System - Summary of Created Files
+
+## Core Components
+
+1. **AntiDDoS.ps1**
+   - Main PowerShell script for DDoS detection and mitigation
+   - Real-time network monitoring
+   - Automatic IP blocking/unblocking
+   - Configuration file support
+   - Detailed logging capabilities
+
+2. **AntiDDoS.config**
+   - Centralized configuration file
+   - Customizable thresholds and settings
+   - Logging options
+   - Blocking duration controls
+
+3. **Run-AntiDDoS.bat**
+   - Simple launcher script
+   - Administrator privilege checking
+   - Pre-configured optimal settings
+
+## Advanced Components
+
+4. **AntiDDoS.psm1**
+   - PowerShell module implementation
+   - Modular functions for integration
+   - Exportable cmdlets for scripting
+
+5. **AntiDDoS.psd1**
+   - PowerShell module manifest
+   - Metadata and version information
+   - Function exports definition
+
+6. **Install-AntiDDoSService.ps1**
+   - Windows service installation script
+   - Persistent protection setup
+   - Automatic startup configuration
+
+## Documentation
+
+7. **README.md**
+   - User guide and instructions
+   - Parameter explanations
+   - Troubleshooting tips
+
+8. **AntiDDoS-Documentation.pdf**
+   - Comprehensive system documentation
+   - Architecture overview
+   - Best practices guide
+
+## Deployment Instructions
+
+1. For immediate use:
+   - Run Run-AntiDDoS.bat as Administrator
+   
+2. For permanent installation:
+   - Execute Install-AntiDDoSService.ps1 as Administrator
+   
+3. For integration:
+   - Import AntiDDoS.psd1 as a PowerShell module
+
+## System Requirements
+
+- Windows PowerShell 5.1+
+- Administrator privileges
+- Windows Firewall enabled
+- 50MB free disk space
+
+## Support
+
+For issues or enhancements, review the documentation files or examine the PowerShell script comments for implementation details.

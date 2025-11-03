@@ -1,0 +1,71 @@
+# Mikrotik Integration for Anti-DDoS System - Summary
+
+## New Files Created:
+
+1. **[Mikrotik-Integration.ps1](file:///C:/Users/HP/Desktop/New%20folder/Mikrotik-Integration.ps1)**
+   - Standalone Mikrotik integration script
+   - Demonstrates how to connect to Mikrotik router via API
+   - Shows how to block/unblock IPs on Mikrotik
+   - Can be used independently or as reference
+
+2. **[Run-AntiDDoS-With-Mikrotik.bat](file:///C:/Users/HP/Desktop/New%20folder/Run-AntiDDoS-With-Mikrotik.bat)**
+   - Batch launcher for Anti-DDoS with Mikrotik integration
+   - Pre-configured parameters for easy execution
+   - Administrator privilege checking
+
+## Updated Files:
+
+3. **[AntiDDoS.ps1](file:///C:/Users/HP/Desktop/New%20folder/AntiDDoS.ps1)**
+   - Added Mikrotik integration parameters
+   - Added Block-MikrotikIP and Unblock-MikrotikIP functions
+   - Modified Block-IP function to support Mikrotik integration
+   - Updated Apply-Configuration to support Mikrotik settings
+   - Updated Show-Help with Mikrotik integration information
+
+4. **[AntiDDoS.config](file:///C:/Users/HP/Desktop/New%20folder/AntiDDoS.config)**
+   - Added [Mikrotik] section with integration settings
+   - Router IP, username, and password configuration
+   - Enabled/disabled flag for integration
+
+5. **[README.md](file:///C:/Users/HP/Desktop/New%20folder/README.md)**
+   - Added Mikrotik integration to features list
+   - Added Mikrotik parameters to parameter table
+   - Added usage examples for Mikrotik integration
+   - Added section explaining how Mikrotik integration works
+   - Added troubleshooting information for Mikrotik issues
+
+## Mikrotik Integration Features:
+
+- **Router-Level Blocking**: Blocks malicious IPs directly at the network level
+- **Centralized Protection**: Provides network-wide protection instead of just host-level
+- **Synchronized Management**: Automatically manages blocks on both Windows Firewall and Mikrotik router
+- **Configuration Support**: All settings configurable via config file or command line
+- **Logging**: Detailed logging of Mikrotik integration activities
+
+## How to Use Mikrotik Integration:
+
+1. **Enable in Configuration File**:
+   ```
+   [Mikrotik]
+   Enabled=true
+   RouterIP=192.168.88.1
+   Username=admin
+   Password=yourpassword
+   ```
+
+2. **Command Line Usage**:
+   ```powershell
+   .\AntiDDoS.ps1 -MikrotikIntegration -MikrotikIP "192.168.1.1" -MikrotikUser "admin" -MikrotikPass "password"
+   ```
+
+3. **Using Batch Launcher**:
+   Simply run [Run-AntiDDoS-With-Mikrotik.bat](file:///C:/Users/HP/Desktop/New%20folder/Run-AntiDDoS-With-Mikrotik.bat) after configuring the Mikrotik settings in the AntiDDoS.config file
+
+## Requirements for Mikrotik Integration:
+
+- Mikrotik router with API enabled
+- Network connectivity to the Mikrotik router
+- Valid administrator credentials for the Mikrotik router
+- (Optional) Mikrotik .NET API library for full functionality
+
+Note: The current implementation includes placeholder functions for Mikrotik integration. For full functionality, you would need to install the Mikrotik .NET API library and uncomment the actual API calls in the Block-MikrotikIP and Unblock-MikrotikIP functions.
