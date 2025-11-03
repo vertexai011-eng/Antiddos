@@ -1,142 +1,147 @@
 # Advanced Anti-DDoS Protection Script for ISPs
-# Version: 2.1
+# Version: 3.0
 # Author: Network Security Team
-# Description: Real-time detection and mitigation of DDoS attacks
+# Description: Real-time detection and mitigation of DDoS attacks using advanced techniques.
 
 #Requires -RunAsAdministrator
 
 param(
-    [int]$Threshold = 1000,           # Packets per second threshold
-    [int]$BlockDuration = 3600,       # Duration to block IP in seconds (1 hour)
-    [int]$MonitoringInterval = 5,     # Interval between checks in seconds
-    [string]$ConfigFile = "$PSScriptRoot\AntiDDoS.config",  # Configuration file path
-    [switch]$EnableLogging,           # Enable detailed logging
-    [switch]$MikrotikIntegration,     # Enable Mikrotik router integration
-    [string]$MikrotikIP = "192.168.88.1",  # Mikrotik router IP
-    [string]$MikrotikUser = "admin",       # Mikrotik username
-    [string]$MikrotikPass = "",            # Mikrotik password
-    [switch]$AdvancedProtectionIntegration,  # Enable advanced network protection integration
-    [string[]]$UpstreamNetworks = @("G-Max", "Fiber@Home")  # Upstream networks to monitor
+    [string]$ConfigFile = "$PSScriptRoot\AntiDDoS.config"
 )
 
 # Global variables
 $BlockedIPs = @{}
-$PacketCount = @{}
+$PpsMonitor = @{}
+$WhitelistedIPs = @()
+$BlacklistedIPs = @()
 $LogPath = "$env:TEMP\AntiDDoS.log"
 $Config = @{}
-$MikrotikIntegration = $false
-$MikrotikIP = ""
-$MikrotikUser = ""
-$MikrotikPass = ""
-$AdvancedProtectionIntegration = $false
+$EtwSession = $null
+$MikrotikSshSession = $null
 
-# Load configuration from file
-function Load-Configuration {
-    param([string]$ConfigFile)
-    
-    if (Test-Path $ConfigFile) {
-        Write-Log "Loading configuration from $ConfigFile"
-        try {
-            $content = Get-Content $ConfigFile
-            $section = ""
-            foreach ($line in $content) {
-                # Skip comments and empty lines
-                if ($line -match "^\s*#" -or $line -match "^\s*$") {
-                    continue
-                }
-                
-                # Check for section headers
-                if ($line -match "^\s*\[([^\]]+)\]") {
-                    $section = $matches[1]
-                    $Config[$section] = @{}
-                }
-                # Check for key-value pairs
-                elseif ($line -match "^\s*([^=]+)=(.*)") {
-                    $key = $matches[1].Trim()
-                    $value = $matches[2].Trim()
-                    
-                    # Convert boolean values
-                    if ($value -eq "true") { $value = $true }
-                    elseif ($value -eq "false") { $value = $false }
-                    # Convert numeric values
-                    elseif ($value -match "^\d+$") { $value = [int]$value }
-                    
-                    if ($section -ne "") {
-                        $Config[$section][$key] = $value
-                    }
-                }
-            }
-            Write-Log "Configuration loaded successfully"
-        }
-        catch {
-            Write-Log "Error loading configuration: $_"
-        }
+# Default configuration
+$DefaultConfig = @{
+    Detection = @{
+        Threshold = 1000
+        MonitoringInterval = 5
     }
-    else {
-        Write-Log "Configuration file not found: $ConfigFile"
+    Blocking = @{
+        BlockDuration = 3600
+    }
+    Logging = @{
+        EnableLogging = $true
+        LogFile = ""
+    }
+    Mikrotik = @{
+        Enabled = $false
+        RouterIP = "192.168.88.1"
+        Username = "admin"
+        Password = ""
+    }
+    AdvancedProtection = @{
+        Enabled = $false
+        UpstreamNetworks = "G-Max,Fiber@Home"
+    }
+    Notifications = @{
+        EmailEnabled = $false
+        SmtpServer = "smtp.example.com"
+        SmtpPort = 587
+        FromAddress = "antiddos@example.com"
+        ToAddress = "admin@example.com"
+        Username = ""
+        Password = ""
     }
 }
 
-# Apply configuration settings
+# Load and apply configuration from file
+function Load-Configuration {
+    if (-not (Test-Path $ConfigFile)) {
+        Write-Log "Configuration file not found. Using default settings."
+        $script:Config = $DefaultConfig
+        return
+    }
+
+    Write-Log "Loading configuration from $ConfigFile"
+    try {
+        $configContent = Get-Content $ConfigFile
+        $currentSection = ""
+        foreach ($line in $configContent) {
+            if ($line -match '^\[(.+)\]$') {
+                $currentSection = $matches[1]
+            }
+            elseif ($line -match '^(.+?)\s*=\s*(.+)$') {
+                $key = $matches[1]
+                $value = $matches[2]
+                if ($script:Config.ContainsKey($currentSection)) {
+                    $script:Config[$currentSection][$key] = $value
+                }
+            }
+        }
+        Write-Log "Configuration loaded successfully."
+    }
+    catch {
+        Write-Log "Error loading configuration: $_. Using default settings."
+        $script:Config = $DefaultConfig
+    }
+}
+
 function Apply-Configuration {
-    if ($Config.ContainsKey("Detection")) {
-        if ($Config.Detection.ContainsKey("Threshold")) {
-            $script:Threshold = $Config.Detection.Threshold
-        }
-        if ($Config.Detection.ContainsKey("MonitoringInterval")) {
-            $script:MonitoringInterval = $Config.Detection.MonitoringInterval
-        }
-    }
-    
-    if ($Config.ContainsKey("Blocking")) {
-        if ($Config.Blocking.ContainsKey("BlockDuration")) {
-            $script:BlockDuration = $Config.Blocking.BlockDuration
-        }
-    }
-    
-    if ($Config.ContainsKey("Logging")) {
-        if ($Config.Logging.ContainsKey("EnableLogging")) {
-            $script:EnableLogging = $Config.Logging.EnableLogging
-        }
-        if ($Config.Logging.ContainsKey("LogFile") -and $Config.Logging.LogFile -ne "") {
-            $script:LogPath = $Config.Logging.LogFile
-        }
-    }
-    
-    if ($Config.ContainsKey("Mikrotik")) {
-        if ($Config.Mikrotik.ContainsKey("Enabled")) {
-            $script:MikrotikIntegration = [bool]$Config.Mikrotik.Enabled
-        }
-        if ($Config.Mikrotik.ContainsKey("RouterIP")) {
-            $script:MikrotikIP = $Config.Mikrotik.RouterIP
-        }
-        if ($Config.Mikrotik.ContainsKey("Username")) {
-            $script:MikrotikUser = $Config.Mikrotik.Username
-        }
-        if ($Config.Mikrotik.ContainsKey("Password")) {
-            $script:MikrotikPass = $Config.Mikrotik.Password
-        }
-    }
-    
-    if ($Config.ContainsKey("AdvancedProtection")) {
-        if ($Config.AdvancedProtection.ContainsKey("Enabled")) {
-            $script:AdvancedProtectionIntegration = [bool]$Config.AdvancedProtection.Enabled
-        }
-        if ($Config.AdvancedProtection.ContainsKey("UpstreamNetworks")) {
-            $script:UpstreamNetworks = $Config.AdvancedProtection.UpstreamNetworks -split ','
-        }
-    }
-    
+    $script:Threshold = [int]$Config.Detection.Threshold
+    $script:MonitoringInterval = [int]$Config.Detection.MonitoringInterval
+    $script:BlockDuration = [int]$Config.Blocking.BlockDuration
+    $script:EnableLogging = [bool]$Config.Logging.EnableLogging
+    if ($Config.Logging.LogFile) { $script:LogPath = $Config.Logging.LogFile }
+    $script:MikrotikIntegration = [bool]$Config.Mikrotik.Enabled
+    $script:MikrotikIP = $Config.Mikrotik.RouterIP
+    $script:MikrotikUser = $Config.Mikrotik.Username
+    $script:MikrotikPass = $Config.Mikrotik.Password
+    $script:AdvancedProtectionIntegration = [bool]$Config.AdvancedProtection.Enabled
+    $script:EmailEnabled = [bool]$Config.Notifications.EmailEnabled
+
     Write-Log "Applied configuration: Threshold=$Threshold, MonitoringInterval=$MonitoringInterval, BlockDuration=$BlockDuration"
-    if ($MikrotikIntegration) {
-        Write-Log "Mikrotik Integration: Enabled (Router: $MikrotikIP)"
-    } else {
-        Write-Log "Mikrotik Integration: Disabled"
+}
+
+# Load persistent whitelists and blacklists
+function Load-PersistentLists {
+    if (Test-Path "$PSScriptRoot\whitelist.txt") {
+        $script:WhitelistedIPs += Get-Content "$PSScriptRoot\whitelist.txt"
+        Write-Log "Loaded $($script:WhitelistedIPs.Count) IPs from whitelist.txt"
     }
-    if ($AdvancedProtectionIntegration) {
-        Write-Log "Advanced Protection Integration: Enabled (Networks: $($UpstreamNetworks -join ', '))"
-    } else {
-        Write-Log "Advanced Protection Integration: Disabled"
+    if (Test-Path "$PSScriptRoot\blacklist.txt") {
+        $script:BlacklistedIPs += Get-Content "$PSScriptRoot\blacklist.txt"
+        Write-Log "Loaded $($script:BlacklistedIPs.Count) IPs from blacklist.txt"
+    }
+}
+
+# Send email alert
+function Send-EmailAlert {
+    param([string]$Subject, [string]$Body)
+
+    if (-not $EmailEnabled) { return }
+
+    $smtpConfig = @{
+        SmtpServer = $Config.Notifications.SmtpServer
+        Port = $Config.Notifications.SmtpPort
+        From = $Config.Notifications.FromAddress
+        To = $Config.Notifications.ToAddress
+        Subject = $Subject
+        Body = $Body
+    }
+
+    if ($Config.Notifications.Username) {
+        $credential = New-Object System.Net.NetworkCredential(
+            $Config.Notifications.Username,
+            $Config.Notifications.Password
+        )
+        $smtpConfig.Credential = $credential
+    }
+
+    try {
+        Send-MailMessage @smtpConfig
+        Write-Log "Sent email alert to $($Config.Notifications.ToAddress)"
+    }
+    catch {
+        Write-Log "Error sending email alert: $_"
     }
 }
 
@@ -150,100 +155,40 @@ function Write-Log {
     }
 }
 
-# Get current network connections
-function Get-NetworkConnections {
-    try {
-        # Using netstat to get active connections
-        $connections = netstat -an | Select-String "TCP|UDP"
-        return $connections
-    }
-    catch {
-        Write-Log "Error getting network connections: $_"
-        return @()
-    }
+# Start packet monitoring
+function Start-PacketMonitoring {
+    Write-Log "Starting packet monitoring..."
+    # This is not a true packet monitor, but an analysis of active connections.
 }
 
-# Extract IP addresses from connections
-function Get-ConnectionIPs {
-    param($Connections)
-    
-    $ips = @()
-    foreach ($conn in $Connections) {
-        # Extract remote IP address
-        if ($conn -match '\s+\S+\s+(\d+\.\d+\.\d+\.\d+):\d+\s+(\d+\.\d+\.\d+\.\d+):\d+') {
-            $remoteIP = $matches[2]
-            # Skip local IPs and private ranges
-            if (-not ($remoteIP -match '^127\.|^10\.|^172\.(1[6-9]|2[0-9]|3[01])\.|^192\.168\.')) {
-                $ips += $remoteIP
-            }
-        }
-    }
-    return $ips
-}
-
-# Detect potential DDoS sources
-function Detect-DDoSSources {
-    param(
-        [array]$CurrentIPs,
-        [int]$Threshold
-    )
-    
-    $threats = @{}
-    
-    # Count packets per IP
-    foreach ($ip in $CurrentIPs) {
-        if ($PacketCount.ContainsKey($ip)) {
-            $PacketCount[$ip]++
-        } else {
-            $PacketCount[$ip] = 1
-        }
-        
-        # Check if packet rate exceeds threshold
-        if ($PacketCount[$ip] -gt $Threshold) {
-            $threats[$ip] = $PacketCount[$ip]
-        }
-    }
-    
-    return $threats
+# Stop packet monitoring
+function Stop-PacketMonitoring {
+    Write-Log "Stopping packet monitoring..."
 }
 
 # Block IP using Windows Firewall and optionally Mikrotik router
 function Block-IP {
-    param([string]$IPAddress)
-    
+    param([string]$IPAddress, [int]$Pps = 0)
+
+    if ($WhitelistedIPs -contains $IPAddress) {
+        Write-Log "IP $IPAddress is whitelisted. Skipping block."
+        return
+    }
+
     try {
-        # Check if rule already exists
-        $existingRule = Get-NetFirewallRule -DisplayName "DDoS Block - $IPAddress" -ErrorAction SilentlyContinue
-        
-        if (-not $existingRule) {
-            New-NetFirewallRule -DisplayName "DDoS Block - $IPAddress" `
-                               -Direction Inbound `
-                               -RemoteAddress $IPAddress `
-                               -Action Block | Out-Null
+        $ruleName = "DDoS Block - $IPAddress"
+        if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -RemoteAddress $IPAddress -Action Block | Out-Null
             Write-Log "Blocked IP: $IPAddress (Windows Firewall)"
-            
-            # Record blocked IP with timestamp
-            $BlockedIPs[$IPAddress] = Get-Date
-            
-            # If Mikrotik integration is enabled, block on router as well
+            $BlockedIPs[$IPAddress] = [datetime]::UtcNow.AddSeconds($BlockDuration)
+
+            if ($Pps -gt ($Threshold * 2)) { # If attack is twice the threshold, send a severe alert
+                Send-EmailAlert -Subject "Severe DDoS Attack Detected" -Body "A severe DDoS attack from $IPAddress has been detected and blocked. PPS: $Pps"
+            }
+
             if ($MikrotikIntegration) {
                 Block-MikrotikIP -IPAddress $IPAddress
             }
-            
-            # Schedule unblocking
-            Start-Job -ScriptBlock {
-                param($IP, $Duration, $LogPath, $MikrotikIntegration)
-                Start-Sleep -Seconds $Duration
-                Remove-NetFirewallRule -DisplayName "DDoS Block - $IP" -ErrorAction SilentlyContinue
-                
-                # If Mikrotik integration is enabled, unblock on router as well
-                if ($MikrotikIntegration) {
-                    Unblock-MikrotikIP -IPAddress $IP
-                }
-                
-                $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-                "$Timestamp - Unblocked IP: $IP" | Out-File -FilePath $LogPath -Append
-            } -ArgumentList $IPAddress, $BlockDuration, $LogPath, $MikrotikIntegration | Out-Null
         }
     }
     catch {
@@ -251,77 +196,25 @@ function Block-IP {
     }
 }
 
-# Block IP on Mikrotik router
-function Block-MikrotikIP {
-    param([string]$IPAddress)
-    
-    try {
-        # This function would integrate with Mikrotik router via API
-        # For now, we'll simulate the action
-        Write-Log "Blocked IP: $IPAddress (Mikrotik Router)"
-        
-        # In a real implementation, this would use Mikrotik's API library:
-        # 1. Connect to Mikrotik router
-        # 2. Add IP to firewall filter rules
-        # 3. Set appropriate block duration
-        
-        # Example pseudo-code (requires Mikrotik API library):
-        # $mikrotik = New-Object Mikrotik.API
-        # $mikrotik.Connect($MikrotikIP, $MikrotikUser, $MikrotikPass)
-        # $mikrotik.Execute("/ip/firewall/filter/add", @{
-        #     chain = "input"
-        #     action = "drop"
-        #     src-address = $IPAddress
-        #     comment = "DDoS Attack Source - Auto Blocked"
-        # })
-    }
-    catch {
-        Write-Log "Error blocking IP $IPAddress on Mikrotik: $_"
-    }
-}
-
-# Unblock IP on Mikrotik router
-function Unblock-MikrotikIP {
-    param([string]$IPAddress)
-    
-    try {
-        # This function would integrate with Mikrotik router via API
-        # For now, we'll simulate the action
-        Write-Log "Unblocked IP: $IPAddress (Mikrotik Router)"
-        
-        # In a real implementation, this would use Mikrotik's API library:
-        # 1. Connect to Mikrotik router
-        # 2. Remove IP from firewall filter rules
-        
-        # Example pseudo-code (requires Mikrotik API library):
-        # $mikrotik = New-Object Mikrotik.API
-        # $mikrotik.Connect($MikrotikIP, $MikrotikUser, $MikrotikPass)
-        # $mikrotik.Execute("/ip/firewall/filter/remove", @{
-        #     ".id" = "[find src-address=$IPAddress]"
-        # })
-    }
-    catch {
-        Write-Log "Error unblocking IP $IPAddress on Mikrotik: $_"
-    }
-}
-
 # Unblock expired IPs
 function Unblock-ExpiredIPs {
-    $now = Get-Date
+    $now = [datetime]::UtcNow
     $expiredIPs = @()
-    
+
     foreach ($entry in $BlockedIPs.GetEnumerator()) {
-        $blockTime = $entry.Value
-        if (($now - $blockTime).TotalSeconds -gt $BlockDuration) {
+        if ($now -ge $entry.Value) {
             $expiredIPs += $entry.Key
         }
     }
-    
+
     foreach ($ip in $expiredIPs) {
         try {
             Remove-NetFirewallRule -DisplayName "DDoS Block - $ip" -ErrorAction SilentlyContinue
             $BlockedIPs.Remove($ip)
             Write-Log "Unblocked expired IP: $ip"
+            if ($MikrotikIntegration) {
+                Unblock-MikrotikIP -IPAddress $ip
+            }
         }
         catch {
             Write-Log "Error unblocking IP $ip`: $_"
@@ -332,104 +225,135 @@ function Unblock-ExpiredIPs {
 # Main monitoring loop
 function Start-Monitoring {
     Write-Log "Starting Anti-DDoS protection..."
-    Write-Log "Threshold: $Threshold packets/sec | Block Duration: $BlockDuration sec | Monitoring Interval: $MonitoringInterval sec"
-    
+    Start-PacketMonitoring
+
+    # Pre-emptively block blacklisted IPs
+    foreach ($ip in $BlacklistedIPs) {
+        Block-IP -IPAddress $ip
+    }
+
     while ($true) {
         try {
-            # Get current connections
-            $connections = Get-NetworkConnections
-            $ips = Get-ConnectionIPs -Connections $connections
-            
-            # Detect threats
-            $threats = Detect-DDoSSources -CurrentIPs $ips -Threshold $Threshold
-            
-            # Block threats
-            foreach ($threat in $threats.GetEnumerator()) {
-                $ip = $threat.Key
-                $count = $threat.Value
-                
-                # Skip if already blocked
-                if (-not $BlockedIPs.ContainsKey($ip)) {
-                    Write-Log "DDoS threat detected from $ip ($count packets)"
-                    Block-IP -IPAddress $ip
+            $connections = netstat -an | Select-String "TCP|UDP"
+            $connections | ForEach-Object {
+                if ($_ -match '(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})') {
+                    $ip = $matches[1]
+                    if (-not ($ip -match '^127\.|^10\.|^172\.(1[6-9]|2[0-9]|3[01])\.|^192\.168\.')) {
+                        if ($PpsMonitor.ContainsKey($ip)) {
+                            $PpsMonitor[$ip]++
+                        } else {
+                            $PpsMonitor[$ip] = 1
+                        }
+                    }
                 }
             }
-            
-            # Clean up expired blocks
+
+            $threats = $PpsMonitor.GetEnumerator() | Where-Object { $_.Value -gt $Threshold }
+
+            foreach ($threat in $threats) {
+                $ip = $threat.Key
+                if (-not ($BlockedIPs.ContainsKey($ip))) {
+                    Write-Log "DDoS threat detected from $ip ($($threat.Value) connections)"
+                    Block-IP -IPAddress $ip -Pps $threat.Value
+                }
+            }
+
             Unblock-ExpiredIPs
-            
-            # Reset counters for next iteration
-            $PacketCount.Clear()
-            
+            $PpsMonitor.Clear()
             Start-Sleep -Seconds $MonitoringInterval
         }
         catch {
             Write-Log "Error in monitoring loop: $_"
-            Start-Sleep -Seconds $MonitoringInterval
         }
     }
 }
 
-# Display current blocked IPs
-function Get-BlockedIPs {
-    Write-Host "Currently Blocked IPs:"
-    if ($BlockedIPs.Count -eq 0) {
-        Write-Host "No IPs currently blocked."
-    } else {
-        foreach ($entry in $BlockedIPs.GetEnumerator()) {
-            $duration = (Get-Date) - $entry.Value
-            Write-Host "  $($entry.Key) - Blocked for $($duration.Minutes) minutes"
-        }
+function Stop-Monitoring {
+    Write-Log "Stopping Anti-DDoS protection..."
+    Stop-PacketMonitoring
+    if ($MikrotikSshSession) {
+        $MikrotikSshSession.Disconnect()
+    }
+    Write-Log "Cleanup complete. Exiting."
+}
+
+# Mikrotik Integration
+function Connect-Mikrotik {
+    if (-not (Get-Module -ListAvailable -Name "Posh-SSH")) {
+        Write-Log "Posh-SSH module is not installed. Please run 'Install-Module Posh-SSH' to use Mikrotik integration."
+        $script:MikrotikIntegration = $false
+        return
+    }
+    Write-Log "Connecting to Mikrotik router at $MikrotikIP..."
+    try {
+        $credential = New-Object System.Management.Automation.PSCredential($MikrotikUser, (ConvertTo-SecureString $MikrotikPass -AsPlainText -Force))
+        $script:MikrotikSshSession = New-SSHSession -ComputerName $MikrotikIP -Credential $credential
+        Write-Log "Successfully connected to Mikrotik router."
+    }
+    catch {
+        Write-Log "Failed to connect to Mikrotik router: $_"
     }
 }
 
-# Show help
-function Show-Help {
-    Write-Host @"
-Advanced Anti-DDoS Protection Script
-====================================
+function Disconnect-Mikrotik {
+    if ($MikrotikSshSession) {
+        Remove-SSHSession -SSHSession $MikrotikSshSession
+        $script:MikrotikSshSession = $null
+        Write-Log "Disconnected from Mikrotik router."
+    }
+}
 
-Usage:
-    .\AntiDDoS.ps1 [-Threshold <int>] [-BlockDuration <int>] [-MonitoringInterval <int>] [-EnableLogging] [-MikrotikIntegration] [-MikrotikIP <IP>] [-AdvancedProtectionIntegration]
+function Execute-MikrotikCommand {
+    param([string]$Command)
+    if (-not $MikrotikSshSession) {
+        Write-Log "Not connected to Mikrotik. Cannot execute command."
+        return
+    }
+    try {
+        Invoke-SSHCommand -SSHSession $MikrotikSshSession -Command $Command | Out-Null
+    }
+    catch {
+        Write-Log "Error executing Mikrotik command '$Command': $_"
+    }
+}
 
-Parameters:
-    -Threshold          Packet rate threshold (default: 1000 packets/sec)
-    -BlockDuration      Duration to block IPs in seconds (default: 3600)
-    -MonitoringInterval Interval between checks in seconds (default: 5)
-    -EnableLogging      Enable detailed logging to $LogPath
-    -MikrotikIntegration Enable Mikrotik router integration
-    -MikrotikIP         Mikrotik router IP address (default: 192.168.88.1)
-    -MikrotikUser       Mikrotik username (default: admin)
-    -MikrotikPass       Mikrotik password
-    -AdvancedProtectionIntegration Enable advanced network protection integration
-    -UpstreamNetworks   Array of upstream networks to monitor
+function Block-MikrotikIP {
+    param([string]$IPAddress)
+    $command = "/ip firewall address-list add list=DDoS address=$IPAddress timeout=($BlockDuration)s"
+    Execute-MikrotikCommand -Command $command
+    Write-Log "Blocked IP $IPAddress on Mikrotik."
+}
 
-Commands:
-    Get-BlockedIPs      Show currently blocked IPs
-    Show-Help           Display this help
-
-Examples:
-    .\AntiDDoS.ps1
-    .\AntiDDoS.ps1 -Threshold 500 -BlockDuration 1800
-    .\AntiDDoS.ps1 -EnableLogging
-    .\AntiDDoS.ps1 -MikrotikIntegration -MikrotikIP "192.168.1.1" -MikrotikUser "admin" -MikrotikPass "password"
-    .\AntiDDoS.ps1 -AdvancedProtectionIntegration -UpstreamNetworks @("G-Max", "Fiber@Home")
-
-Note: This script requires administrator privileges to modify firewall rules.
-"@
+function Unblock-MikrotikIP {
+    param([string]$IPAddress)
+    $command = "/ip firewall address-list remove [find where address='$IPAddress' and list='DDoS']"
+    Execute-MikrotikCommand -Command $command
+    Write-Log "Unblocked IP $IPAddress on Mikrotik."
 }
 
 # Entry point
-if ($MyInvocation.InvocationName -ne '.') {
-    try {
-        # Load and apply configuration
-        Load-Configuration -ConfigFile $ConfigFile
-        Apply-Configuration
-        
-        Start-Monitoring
+try {
+    Load-Configuration
+    Apply-Configuration
+
+    if ($MikrotikIntegration) {
+        Connect-Mikrotik
     }
-    catch {
-        Write-Host "Error: $_"
-        Write-Host "Use 'Show-Help' for usage information."
+
+    if ($AdvancedProtectionIntegration) {
+        Import-Module "$PSScriptRoot\AdvancedProtection.psm1" -Force
+        Initialize-AdvancedProtection
+        Start-AdvancedThreatMonitoring -BlockIpCallback ${function:Block-IP}
     }
+
+    Start-Monitoring
+}
+catch {
+    Write-Log "A critical error occurred: $_"
+}
+finally {
+    if ($AdvancedProtectionIntegration) {
+        Stop-AdvancedThreatMonitoring
+    }
+    Stop-Monitoring
 }
